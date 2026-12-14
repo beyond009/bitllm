@@ -464,3 +464,23 @@ func TestVerifyGateway9bbd127Report(t *testing.T) {
 		t.Fatalf("unexpected build: commit %s compose %s", v.RepoCommit, v.ComposeHash)
 	}
 }
+
+// TestVerifyGatewayBe2eb41Report checks the build tee.redpill.ai moved to on
+// 2026-12-08 (private-ai-gateway be2eb41, same dstack-0.5.15 image) against the
+// default policy, from a report saved that day.
+func TestVerifyGatewayBe2eb41Report(t *testing.T) {
+	raw, err := os.ReadFile("testdata/redpill-attestation-be2eb41.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce, _ := os.ReadFile("testdata/redpill-attestation-be2eb41.nonce")
+	ts, _ := os.ReadFile("testdata/redpill-attestation-be2eb41.time")
+	sec, _ := strconv.ParseInt(strings.TrimSpace(string(ts)), 10, 64)
+	v, err := Verify(raw, strings.TrimSpace(string(nonce)), time.Unix(sec, 0), DefaultPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.ComposeHash != "86024c7ab23ad594a0dd03dbb89868e028b048f6819f6863c03c7f15acefacc1" || !strings.HasPrefix(v.RepoCommit, "be2eb41") {
+		t.Fatalf("unexpected build: commit %s compose %s", v.RepoCommit, v.ComposeHash)
+	}
+}
