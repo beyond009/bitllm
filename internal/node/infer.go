@@ -732,6 +732,14 @@ func (n *Node) handleInfer(s network.Stream) {
 		refuse(503, "this node is shutting down")
 		return
 	}
+	// The operator turned sharing off (share.go): peers that still have this
+	// node from an earlier announce learn it here, before any slot or quota.
+	// Holding the session keeps a job that finishes after "off" in it.
+	sess := n.share.current()
+	if sess == nil {
+		refuse(503, msgSharingOff)
+		return
+	}
 	// A denied peer is refused before its body is read, so it cannot hold a
 	// reader slot or part of the byte budget while it waits. admit checks this
 	// again, for callers that do not come through here.
@@ -942,8 +950,9 @@ func (n *Node) handleInfer(s network.Stream) {
 		s.Reset() // a cut answer must not end like a complete one
 	}
 	n.ledger.Served(remote, m.credits())
+	prompt, completion := m.tokens()
+	n.share.served(sess, remote.String(), prompt, completion, m.credits())
 	if req.Job != "" {
-		prompt, completion := m.tokens()
 		n.receipts.Served(req.Job, remote, meta.Model, prompt, completion, m.sum(), m.credits())
 	}
 }

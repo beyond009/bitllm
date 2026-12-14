@@ -22,7 +22,7 @@ func (n *Node) flushState() {
 // closeState is flushState that also stops the stores' background writes, so
 // nothing touches the data directory afterward.
 func (n *Node) closeState() {
-	n.saveState(n.members.Close, n.claims.Close, n.ledger.Close, n.quota.Close, n.receipts.Flush)
+	n.saveState(n.members.Close, n.claims.Close, n.ledger.Close, n.quota.Close, n.receipts.Flush, n.share.save.Close)
 }
 
 func (n *Node) saveState(steps ...func() error) {
