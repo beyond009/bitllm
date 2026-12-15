@@ -679,7 +679,7 @@ func relayResources(behindProxy bool, reservations int) relay.Resources {
 	rc := relay.DefaultResources()
 	rc.Limit = &relay.RelayLimit{Duration: relayCircuitDuration, Data: relayCircuitData}
 	rc.MaxReservations = reservations // NATed peers that can be reached through us
-	rc.MaxCircuits = 64               // open relayed connections per peer
+	rc.MaxCircuits = 128              // open relayed connections per peer; a busy server fills 64
 	if behindProxy {
 		rc.MaxReservationsPerIP = rc.MaxReservations
 	}
