@@ -173,9 +173,13 @@ func (n *Node) admit(remote peer.ID, model string, now time.Time, wait time.Dura
 }
 
 func (n *Node) admitWithAddr(remote peer.ID, addr, model string, now time.Time, wait time.Duration, amount int64) (status int, msg string, a admission) {
-	if n.cfg.Deny[remote] || n.fileDenied(remote, addr) {
+	if n.cfg.Deny[remote] {
 		n.refused.deny.Add(1)
 		return 403, msgDenied, a
+	}
+	if e, ok := n.fileDenial(remote, addr); ok {
+		n.refused.deny.Add(1)
+		return 403, denyMsg(e), a
 	}
 	if len(n.cfg.Allow) > 0 && !n.cfg.Allow[remote] {
 		n.refused.allow.Add(1)

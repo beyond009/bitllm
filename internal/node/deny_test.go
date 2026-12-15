@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,5 +222,55 @@ func TestDenyFile(t *testing.T) {
 	n.denyFile.checked = time.Time{}
 	if n.fileDenied(bad, "/ip4/1.2.3.4/tcp/4001") {
 		t.Fatal("still denied after the file was emptied")
+	}
+}
+
+// TestDenyFileSuspension: an entry with until= ends by itself, its reason=
+// reaches the refused peer, the comment does not, and a later line for the
+// same id replaces an earlier one, as a ban after a suspension does.
+func TestDenyFileSuspension(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := testNode(t, ctx, Config{})
+	path := filepath.Join(n.cfg.DataDir, "deny.txt")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n.denyFile.checked = time.Time{}
+	}
+	sus, past, banned := randomPeer(t), randomPeer(t), randomPeer(t)
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	write(sus.String() + " until=" + until.Format(time.RFC3339) + " reason=probed a production site # private note\n" +
+		past.String() + " until=" + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + " reason=old\n" +
+		"5.6.7.8 until=" + until.Format(time.RFC3339) + "\n")
+
+	e, ok := n.fileDenial(sus, "")
+	if !ok {
+		t.Fatal("suspended peer not refused")
+	}
+	msg := denyMsg(e)
+	if !strings.HasPrefix(msg, msgDenied) || !strings.Contains(msg, "probed a production site") || !strings.Contains(msg, until.Format("2006-01-02 15:04")) {
+		t.Fatalf("refusal = %q", msg)
+	}
+	if strings.Contains(msg, "private") {
+		t.Fatalf("the comment leaked into the refusal: %q", msg)
+	}
+	if n.fileDenied(past, "") {
+		t.Fatal("a suspension that ended still refuses")
+	}
+	if !n.fileDenied(banned, "/ip4/5.6.7.8/tcp/4001") {
+		t.Fatal("suspended address not refused")
+	}
+	if got := denyMsg(denyEntry{}); got != msgDenied {
+		t.Fatalf("a plain ban changed its refusal: %q", got)
+	}
+
+	// A permanent line appended after the suspension wins.
+	write(sus.String() + " until=" + until.Format(time.RFC3339) + " reason=first\n" + sus.String() + " reason=second time\n")
+	e, ok = n.fileDenial(sus, "")
+	if !ok || !e.until.IsZero() || e.reason != "second time" {
+		t.Fatalf("later line did not replace the earlier one: %+v %v", e, ok)
 	}
 }
