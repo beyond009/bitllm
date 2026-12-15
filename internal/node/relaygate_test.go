@@ -83,7 +83,7 @@ func TestRelaySourceSeedsOnlyAndDenied(t *testing.T) {
 	public := relayAddr(t, newPeerID(t))
 	dir := t.TempDir()
 	n := &Node{
-		cfg:    Config{AnnounceEvery: time.Second, DataDir: dir},
+		cfg:    Config{AnnounceEvery: time.Second, DataDir: dir, Upstream: "http://127.0.0.1:1/v1"},
 		self:   newPeerID(t),
 		relays: []peer.AddrInfo{seed1, seed2},
 		peers: map[peer.ID]*peerInfo{
@@ -116,5 +116,15 @@ func TestRelaySourceSeedsOnlyAndDenied(t *testing.T) {
 		if id == public.ID {
 			t.Fatal("a denied relay was offered as a candidate")
 		}
+	}
+}
+
+// TestRelaySourceClientReservesNothing: a node with no upstream serves nobody,
+// so it never takes a relay slot, however many relays it knows.
+func TestRelaySourceClientReservesNothing(t *testing.T) {
+	seed := relayAddr(t, newPeerID(t))
+	n := &Node{cfg: Config{AnnounceEvery: time.Second}, self: newPeerID(t), relays: []peer.AddrInfo{seed}, peers: map[peer.ID]*peerInfo{}}
+	for ai := range n.relaySource(context.Background(), 2) {
+		t.Fatalf("a client got relay candidate %s", ai.ID)
 	}
 }

@@ -280,7 +280,7 @@ func TestBarePublicNodeIsARelayCandidate(t *testing.T) {
 	defer cancel()
 	seed := testNode(t, ctx, Config{})
 	bs := seed.Addrs()[:1]
-	natted, err := New(ctx, Config{Bootstrap: bs, Private: true, DataDir: t.TempDir(), AnnounceEvery: 300 * time.Millisecond})
+	natted, err := New(ctx, Config{Bootstrap: bs, Private: true, DataDir: t.TempDir(), AnnounceEvery: 300 * time.Millisecond, Upstream: "http://127.0.0.1:1/v1", Models: map[string]string{"m": "m"}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -44,7 +44,7 @@ func TestRelaySource(t *testing.T) {
 	serving := relayAddr(t, newPeerID(t))
 	self := newPeerID(t)
 	n := &Node{
-		cfg:    Config{AnnounceEvery: time.Second},
+		cfg:    Config{AnnounceEvery: time.Second, Upstream: "http://127.0.0.1:1/v1"},
 		self:   self,
 		relays: []peer.AddrInfo{seed},
 		peers: map[peer.ID]*peerInfo{
@@ -81,7 +81,7 @@ func TestRelayInfosCapsAndDedupes(t *testing.T) {
 	seed := relayAddr(t, newPeerID(t))
 	public := relayAddr(t, newPeerID(t))
 	n := &Node{
-		cfg:    Config{AnnounceEvery: time.Second},
+		cfg:    Config{AnnounceEvery: time.Second, Upstream: "http://127.0.0.1:1/v1"},
 		relays: []peer.AddrInfo{seed, seed},
 		peers: map[peer.ID]*peerInfo{
 			public.ID: {Announce: protocol.Announce{Relay: true}, seen: time.Now(), addrs: public.Addrs},
