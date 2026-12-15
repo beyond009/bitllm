@@ -96,6 +96,8 @@ curl localhost:7778/v1/chat/completions \
 bitllm invite 0x对方地址
 ```
 
+对方还没有账户的话，用邀请码更省事：你运行 `bitllm invite --code`，把打印出来的邀请码私下发给他；他在节点运行时执行 `bitllm accept <邀请码>` 就入会了。邀请码就是新账户的钥匙，不要公开发；生成邀请码的人也能使用这个账户。
+
 **只想分享给自己指定的几个人？** 启动时用 `--allow` 列出他们的节点 ID（每个节点启动时会打印自己的 ID，`curl -s 127.0.0.1:7778/status` 里的 `id` 也是）：
 
 ```bash

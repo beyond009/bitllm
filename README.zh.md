@@ -339,6 +339,8 @@ curl localhost:7778/credits      # 每个服务节点的积分，来自这个节
 
 ```bash
 bitllm invite 0xADDRESS           # 用助记词账户邀请
+bitllm invite --code              # 或者：新建一个账户并邀请它，打印邀请码
+bitllm accept bitllm-invite-...   # 朋友在节点运行时执行：用邀请码加入
 ```
 
 用浏览器钱包的话，在控制台的 Invite 框里操作。
