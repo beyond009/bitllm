@@ -291,6 +291,7 @@ func main() {
 		roots            listFlag
 		allow            listFlag
 		deny             listFlag
+		relayPriority    listFlag
 		weights          listFlag
 		auditors         listFlag
 		peerFields       listFlag
@@ -322,6 +323,8 @@ func main() {
 	flag.IntVar(&cfg.MaxTokens, "max-tokens", 32768, "most new tokens a peer may ask for in one request (0: no limit)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Var(&allow, "allow", "peer id to serve (repeatable). With any --allow, this server serves only the listed peers, on any free slot like members, and refuses every other peer with a clear error")
+	flag.Var(&relayPriority, "relay-priority", "with --public or --dht-server: peer id of a server that always gets a relay reservation here, even when the shared slots are full (repeatable)")
+	flag.BoolVar(&cfg.RelaySeedsOnly, "relay-seeds-only", false, "reserve relay slots on the seeds only, never on relays other peers announce (for a server behind NAT that must stay reachable)")
 	flag.Var(&deny, "deny", "peer id to refuse (repeatable), checked before any slot or quota. Use the node id, not the pseudonym in a receipt: --attribution-log records which node is behind a pseudonym")
 	flag.BoolVar(&cfg.AttributionLog, "attribution-log", false, "record which node is behind each receipt you countersign: one line per countersigned receipt in attribution.jsonl in the data directory, with the node id, its address, the receipt pseudonym and the token counts, never the prompt. Off by default; turn it on to find the node id to --deny")
 	flag.BoolVar(&cfg.Open, "open", false, "serve uninvited nodes like members (any free slot, --free-daily per node), not only when idle")
@@ -408,6 +411,17 @@ func main() {
 			cfg.Allow[id] = true
 		}
 		log.Printf("serving only %d allowed peer(s)", len(cfg.Allow))
+	}
+	if len(relayPriority) > 0 {
+		cfg.RelayPriority = map[peer.ID]bool{}
+		for _, v := range relayPriority {
+			id, err := peer.Decode(strings.TrimSpace(v))
+			if err != nil {
+				log.Fatalf("--relay-priority %s: not a peer id", v)
+			}
+			cfg.RelayPriority[id] = true
+		}
+		log.Printf("keeping relay slots for %d priority server(s)", len(cfg.RelayPriority))
 	}
 	if len(deny) > 0 {
 		cfg.Deny = map[peer.ID]bool{}

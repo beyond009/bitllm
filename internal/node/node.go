@@ -86,6 +86,8 @@ type Config struct {
 	UPnP             bool                   // ask the router to forward our port (exposes the node publicly)
 	Private          bool                   // assume we are behind NAT: reserve a slot on the bootstrap relays
 	RelayBehindProxy bool                   // peers reach our relay through a tunnel, all from one IP
+	RelayPriority    map[peer.ID]bool       // public node: servers that always get a relay reservation here (--relay-priority)
+	RelaySeedsOnly   bool                   // NATed node: reserve relay slots on the seeds only, never on relays other peers announce
 	Announce         []string               // extra public addrs, e.g. /dns4/boot.example.com/tcp/443/wss behind a tunnel
 	FreeDaily        int64                  // credits a member may use per UTC day on this server; contributors are unlimited
 	NewDaily         int64                  // with --open: credits a node first seen here less than a day ago may use per UTC day (0: FreeDaily)
@@ -372,7 +374,7 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		libp2p.EnableHolePunching(),
 		// Public nodes relay for NATed ones until hole punching upgrades the link.
 		// Inference streams are long, so the limits are far above one answer.
-		libp2p.EnableRelayService(relay.WithResources(relayResources(cfg.RelayBehindProxy, reservations))),
+		libp2p.EnableRelayService(n.relayOptions(cfg, reservations)...),
 		libp2p.Routing(func(h host.Host) (routing.PeerRouting, error) {
 			var err error
 			n.dht, err = dht.New(h, dht.Mode(mode), dht.ProtocolPrefix("/bitllm"),
@@ -657,6 +659,15 @@ const (
 // The default cap of 8 reservations per source IP is the only sybil guard on a
 // public-IP relay, but behind a tunnel every peer arrives from 127.0.0.1, so
 // there it would let only 8 NATed nodes in the whole network be reachable.
+// relayOptions sizes the relay service and puts the gate in front of it: the
+// table grows by one slot per priority server, which only those servers may
+// take once the shared slots are full.
+func (n *Node) relayOptions(cfg Config, reservations int) []relay.Option {
+	rc := relayResources(cfg.RelayBehindProxy, reservations+len(cfg.RelayPriority))
+	g := newRelayGate(cfg.RelayPriority, reservations, rc.ReservationTTL)
+	return []relay.Option{relay.WithResources(rc), relay.WithACL(g), relay.WithMetricsTracer(g)}
+}
+
 func relayResources(behindProxy bool, reservations int) relay.Resources {
 	rc := relay.DefaultResources()
 	rc.Limit = &relay.RelayLimit{Duration: relayCircuitDuration, Data: relayCircuitData}
@@ -1325,7 +1336,10 @@ func (n *Node) relaySource(_ context.Context, num int) <-chan peer.AddrInfo {
 		close(ch)
 		return ch
 	}
-	pubs := n.publicRelays()
+	var pubs []peer.AddrInfo
+	if !n.cfg.RelaySeedsOnly {
+		pubs = n.publicRelays()
+	}
 	rand.Shuffle(len(pubs), func(i, j int) { pubs[i], pubs[j] = pubs[j], pubs[i] })
 	seeds := n.seeds()
 	var order []peer.AddrInfo
@@ -1347,7 +1361,7 @@ func (n *Node) relaySource(_ context.Context, num int) <-chan peer.AddrInfo {
 		if len(ch) == cap(ch) {
 			break
 		}
-		if ai.ID == n.self || seen[ai.ID] || len(ai.Addrs) == 0 {
+		if ai.ID == n.self || seen[ai.ID] || len(ai.Addrs) == 0 || n.deniedRelay(ai) {
 			continue
 		}
 		seen[ai.ID] = true
@@ -1355,6 +1369,21 @@ func (n *Node) relaySource(_ context.Context, num int) <-chan peer.AddrInfo {
 	}
 	close(ch)
 	return ch
+}
+
+// deniedRelay reports whether deny.txt lists a relay candidate, by id or by
+// any address it gave. A host denied for harm must not hold our reservation:
+// it would see who connects to us and could cut them off.
+func (n *Node) deniedRelay(ai peer.AddrInfo) bool {
+	if n.fileDenied(ai.ID, "") {
+		return true
+	}
+	for _, a := range ai.Addrs {
+		if n.fileDenied(ai.ID, a.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 // publicRelays returns recently seen peers that announced relay=true and whose

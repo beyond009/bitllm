@@ -116,6 +116,13 @@ it on only when inbound actually works; otherwise the node advertises
 addresses nobody can dial. The startup line `--dht-server: advertising this
 node as a public seed` is the reminder.
 
+A seed holds a fixed number of relay reservations (about 128 per GiB of
+memory), and on an open network any node id may take one. To keep the servers
+you run reachable when the table fills, name them with `--relay-priority <peer
+id>` (repeatable): each gets a slot of its own that other peers cannot take.
+When the shared slots are full the seed logs `relay: refused N reservations`
+once a minute.
+
 A seed at home needs inbound without a static IP:
 
 - UPnP/NAT-PMP is on by default. If the router supports it, the node asks for
