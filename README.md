@@ -558,7 +558,13 @@ node's account through its claim (below).
 
 ```bash
 bitllm invite 0xADDRESS           # invite with a recovery-words account
+bitllm invite --code              # or: make a ready account, invite it, print an invite code
+bitllm accept bitllm-invite-...   # your friend, with their node running: join with that code
 ```
+
+An invite code is a secret: it holds the key of the new account, so send it privately. Whoever made
+the code can also use that account. `bitllm accept` saves the recovery words to `account.words` in
+the data directory instead of printing them.
 
 With a browser wallet, use the Invite box in the dashboard instead.
 

@@ -264,6 +264,10 @@ func main() {
 		accountCmd(os.Args[2:], home)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "accept" {
+		acceptCmd(os.Args[2:], home)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "invite" {
 		inviteCmd(os.Args[2:])
 		return

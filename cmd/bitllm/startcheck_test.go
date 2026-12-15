@@ -143,6 +143,7 @@ func TestOnlyTheNodeCommandTouchesUpdateState(t *testing.T) {
 		{"update", "--no-such-flag"},
 		{"account", "--no-such-flag"},
 		{"invite", "--no-such-flag"},
+		{"accept", "--no-such-flag"},
 		{"top", "--no-such-flag"},
 		{"hash-model"},
 	} {
