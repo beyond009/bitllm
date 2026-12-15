@@ -148,6 +148,24 @@ func TestListModelsCanonical(t *testing.T) {
 	}
 }
 
+// TestReferenceModelsCheckable: the DeepSeek names in the README's table are in
+// models.json and asked with thinking off. An answer that carries reasoning is
+// never judged, so without the entry a model is listed but never spot-checked.
+func TestReferenceModelsCheckable(t *testing.T) {
+	t.Parallel()
+	for _, m := range []string{"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214-uncensored"} {
+		var body struct {
+			Kwargs map[string]any `json:"chat_template_kwargs"`
+		}
+		if err := json.Unmarshal(canaryBody(m, "hi", "", false, sampler{T: 1, TopP: 1}), &body); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := body.Kwargs["thinking"]; !ok || v != false {
+			t.Errorf("%s: a canary does not turn thinking off: %v", m, body.Kwargs)
+		}
+	}
+}
+
 func statusOf(t *testing.T, n *Node) map[string]any {
 	t.Helper()
 	w := httptest.NewRecorder()
