@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -204,14 +205,40 @@ func anthropicErrType(status int) string {
 
 func (n *Node) listModels(w http.ResponseWriter, r *http.Request) {
 	nodes := map[string]int{}
+	// The shortest context any server of a model states: a request that fits
+	// it fits whichever server answers.
+	ctxLen := map[string]int{}
+	shortest := func(m string, c int) {
+		if c > 0 && (ctxLen[m] == 0 || c < ctxLen[m]) {
+			ctxLen[m] = c
+		}
+	}
+	// What this node saw last: a model that answered it goes first, and one
+	// whose every server just failed goes last.
+	const answered, unknown, failing = 0, 1, 2
+	seen := map[string]int{}
+	own := n.contexts()
 	for _, m := range n.modelNames() {
 		if n.ownModel(m) {
 			nodes[m]++
+			seen[m] = answered
+			shortest(m, own[m])
 		}
 	}
-	for _, a := range n.alive() {
+	now := time.Now()
+	for p, a := range n.alive() {
 		for _, m := range a.Models {
 			nodes[m]++
+			shortest(m, a.Context[strings.TrimPrefix(m, protocol.SealedPrefix)])
+			state := unknown
+			if cooling, recent := n.peerMem.rank(p, m, now); cooling {
+				state = failing
+			} else if recent {
+				state = answered
+			}
+			if best, ok := seen[m]; !ok || state < best {
+				seen[m] = state
+			}
 		}
 	}
 	names := make([]string, 0, len(nodes))
@@ -222,11 +249,21 @@ func (n *Node) listModels(w http.ResponseWriter, r *http.Request) {
 			names = append(names, m)
 		}
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool {
+		if a, b := seen[names[i]], seen[names[j]]; a != b {
+			return a < b
+		}
+		return names[i] < names[j]
+	})
 	data := []map[string]any{}
 	for _, m := range names {
 		_, canonical := models.Manifest[strings.TrimPrefix(m, protocol.SealedPrefix)]
-		data = append(data, map[string]any{"id": m, "object": "model", "owned_by": "bitllm", "nodes": nodes[m], "canonical": canonical, "privacy": privacyOf(m)})
+		entry := map[string]any{"id": m, "object": "model", "owned_by": "bitllm", "nodes": nodes[m], "canonical": canonical, "privacy": privacyOf(m)}
+		if c := ctxLen[m]; c > 0 {
+			entry["context_length"] = c
+			entry["max_model_len"] = c // the name vLLM uses, which some clients read
+		}
+		data = append(data, entry)
 	}
 	json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
 }
@@ -300,7 +337,7 @@ func (n *Node) complete(path string) http.HandlerFunc {
 			cands = n.candidates(offer)
 		}
 		if len(cands) == 0 {
-			msg := "no peer serves model " + req.Model + "; see GET /v1/models"
+			msg := "no peer serves model " + req.Model + "; see GET /v1/models" + n.instead(req.Model)
 			if !tee && len(n.candidates(protocol.SealedPrefix+req.Model)) > 0 {
 				msg = req.Model + " is served only sealed to a TEE: ask for " + protocol.SealedPrefix + req.Model
 			}
@@ -513,10 +550,37 @@ func (n *Node) complete(path string) http.HandlerFunc {
 		var pe *peerError
 		if errors.As(last, &pe) {
 			gatewayErr(w, path, peerStatus(pe.status), "all peers refused: "+cleanPeerText(pe.msg, maxPeerText))
+		} else if errors.Is(last, errDial) {
+			// The log has every address that was tried. The person or agent
+			// reading this needs to know what to do.
+			gatewayErr(w, path, 502, "all peers failed: failed to dial any server for "+req.Model+
+				"; it is online but cannot be reached from here right now, so wait a minute or use another model"+n.instead(req.Model))
 		} else {
-			gatewayErr(w, path, 502, "all peers failed: "+cleanPeerText(last.Error(), maxPeerText))
+			gatewayErr(w, path, 502, "all peers failed: "+cleanPeerText(last.Error(), maxPeerText)+n.instead(req.Model))
 		}
 	}
+}
+
+// instead ends an error about model with what to use in its place: up to three
+// models that answered this node within the last hour, or how to find one.
+func (n *Node) instead(model string) string {
+	now := time.Now()
+	var names []string
+	for p, a := range n.alive() {
+		for _, m := range a.Models {
+			if m == model || slices.Contains(names, m) || !protocol.ValidModelName(m) {
+				continue
+			}
+			if cooling, recent := n.peerMem.rank(p, m, now); recent && !cooling {
+				names = append(names, m)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ". To see which models answer now, run: bitllm models --test"
+	}
+	sort.Strings(names)
+	return ". These answered recently: " + strings.Join(names[:min(len(names), 3)], ", ")
 }
 
 // askedLast moves the peers that refused this request behind the ones not asked
@@ -582,6 +646,8 @@ func (n *Node) status(w http.ResponseWriter, r *http.Request) {
 		"refusals":    n.refused.snapshot(),
 		"uptime":      int64(time.Since(n.started).Seconds()),
 		"ledger":      n.ledger.Snapshot(),
+		// true: this node holds only recent receipts, so GET /credits is low
+		"credits_partial": n.syncCursors.partial(),
 	}
 	if n.cfg.UpdateStatus != nil {
 		out["update"] = n.cfg.UpdateStatus()

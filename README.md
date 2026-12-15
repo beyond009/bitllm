@@ -237,6 +237,7 @@ Every node, sharing or not, has a gateway at `http://127.0.0.1:7778/v1`:
 
 ```bash
 bitllm                                 # use only, share nothing
+bitllm models --test                   # in another terminal: which models answer right now
 curl localhost:7778/v1/models
 curl localhost:7778/v1/chat/completions \
   -d '{"model":"deepseek-v4.1-flash-1214-uncensored","stream":true,"messages":[{"role":"user","content":"hi"}]}'
@@ -247,7 +248,10 @@ curl localhost:7778/queue              # slots, running jobs and the wait list
 ```
 
 No account is needed to use the network. `/v1/models` lists what is online right now, with the
-number of nodes serving each one. Slot totals on the [network map](docs/network-map.md) count a node
+number of nodes serving each one and, when the servers state it, the `context_length`. Models that
+answered this node in the last hour come first, and ones that just failed come last. Online does
+not mean reachable: `bitllm models --test` sends each model a short request and says which answer
+(`--json` for a script, or name the models to test). Slot totals on the [network map](docs/network-map.md) count a node
 once per model it serves, so adding up the models overstates capacity.
 
 Open `http://127.0.0.1:7778` for a dashboard with copy-paste setup for your agent and a
@@ -256,7 +260,7 @@ Anthropic (`/v1/messages`), so Claude Code works as is:
 
 ```bash
 M=deepseek-v4.1-flash-1214-uncensored   # any name from /v1/models, a tee/ one included
-ANTHROPIC_BASE_URL=http://127.0.0.1:7778 ANTHROPIC_API_KEY=bitllm ANTHROPIC_MODEL=$M \
+ANTHROPIC_BASE_URL=http://127.0.0.1:7778 ANTHROPIC_AUTH_TOKEN=bitllm ANTHROPIC_API_KEY= ANTHROPIC_MODEL=$M \
 ANTHROPIC_DEFAULT_OPUS_MODEL=$M ANTHROPIC_DEFAULT_SONNET_MODEL=$M ANTHROPIC_DEFAULT_HAIKU_MODEL=$M \
 CLAUDE_CODE_SUBAGENT_MODEL=$M claude
 ```
@@ -614,7 +618,9 @@ Separately, each node keeps a private ledger of work exchanged with each peer
 ## Run a seed
 
 A seed is the first peer a new node dials. It answers DHT queries, relays for NATed peers until
-they hole-punch a direct connection, and serves the receipt history a node syncs on join. It is a
+they hole-punch a direct connection, and serves the receipt history a node syncs on join. A node
+that shares a model syncs the whole history; one that only uses the network gets the latest few
+thousand receipts (about 1 MB), so its credits table is partial and the dashboard says so. It is a
 public relay that is also listed in `_dnsaddr`; it does not answer inference requests or decide
 membership.
 

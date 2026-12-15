@@ -36,6 +36,7 @@ const (
 	syncMaxItem      = 256 << 10 // one line, as a client reads it
 	syncGatePeers    = 4096      // peers the rate limit remembers
 	syncMaxCursors   = 256       // seeds the client keeps a cursor for
+	syncRecent       = 2000      // receipts a node that only uses the network starts with
 )
 
 // syncItem is one line of the sync stream: a receipt, a claim, a membership item
@@ -54,12 +55,17 @@ type syncEnd struct {
 	Cursor  *int64 `json:"cursor,omitempty"`
 	More    bool   `json:"more,omitempty"`
 	StoreID string `json:"store_id,omitempty"`
+	Recent  bool   `json:"recent,omitempty"` // older receipts were left out, as the request asked
 }
 
-// syncRequest opens a sync 2.0.0 stream.
+// syncRequest opens a sync 2.0.0 stream. Recent, added in v0.8.16, is for a node
+// that has no use for the whole history: with no cursor to continue from, it gets
+// each server's earliest receipt and this many of the latest. An older seed
+// ignores it and sends everything.
 type syncRequest struct {
 	Since    int64  `json:"since"`
 	CursorID string `json:"cursor_id"`
+	Recent   int    `json:"recent,omitempty"`
 }
 
 // syncGate decides whether a peer's sync may run now.
@@ -242,6 +248,20 @@ func (n *Node) handleSync2(s network.Stream) {
 			return false, err
 		}
 		budget := syncMaxResponse - int64(len(items)+len(claims))
+		if req.Recent > 0 && !n.receipts.Continues(req.Since, req.CursorID) {
+			// The position is taken first. What arrives while we send is
+			// then sent again next time rather than missed.
+			cursor, id := n.receipts.End()
+			if err := n.receipts.StreamRecent(min(req.Recent, n.syncGate.receipts()), budget, func(line []byte) error {
+				_, err := w.Write(line)
+				return err
+			}); err != nil {
+				return false, err
+			}
+			end, _ := json.Marshal(syncEnd{Cursor: &cursor, StoreID: id, Recent: true})
+			_, err := w.Write(append(end, '\n'))
+			return false, err
+		}
 		cursor, more, err := n.receipts.Stream(req.Since, req.CursorID, n.syncGate.receipts(), budget, func(line []byte) error {
 			_, err := w.Write(line)
 			return err
@@ -265,6 +285,9 @@ type syncCursors struct {
 type syncCursor struct {
 	Since int64  `json:"since"`
 	ID    string `json:"cursor_id"`
+	// Recent: what came before this cursor was never sent in full. A node
+	// that starts to serve needs it, so it then starts over.
+	Recent bool `json:"recent,omitempty"`
 }
 
 func openSyncCursors(path string) *syncCursors {
@@ -284,6 +307,19 @@ func (c *syncCursors) get(p peer.ID) syncCursor {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.by[p.String()]
+}
+
+// partial reports whether a seed left older receipts out, so that credits summed
+// here are lower than what was really served.
+func (c *syncCursors) partial() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, cur := range c.by {
+		if cur.Recent {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *syncCursors) set(p peer.ID, cur syncCursor) {
@@ -308,12 +344,15 @@ func (n *Node) syncReceipts(ctx context.Context, p peer.ID) (added int, err erro
 	defer cancel()
 	for {
 		cur := n.syncCursors.get(p)
+		if cur.Recent && n.allReceipts {
+			cur = syncCursor{}
+		}
 		got, end, err := n.syncOnce(ctx, p, cur)
 		added += got
 		if err != nil || end == nil {
 			return added, err
 		}
-		next := syncCursor{Since: *end.Cursor, ID: end.StoreID}
+		next := syncCursor{Since: *end.Cursor, ID: end.StoreID, Recent: cur.Recent || end.Recent}
 		n.syncCursors.set(p, next)
 		if !end.More || next == cur {
 			return added, nil
@@ -345,7 +384,11 @@ func (n *Node) syncOnce(ctx context.Context, p peer.ID, cur syncCursor) (added i
 	s.SetDeadline(time.Now().Add(n.cfg.SyncStall))
 	v2 := s.Protocol() == libp2pproto.ID(protocol.SyncProto2)
 	if v2 {
-		req, _ := json.Marshal(syncRequest{Since: cur.Since, CursorID: cur.ID})
+		open := syncRequest{Since: cur.Since, CursorID: cur.ID}
+		if !n.allReceipts {
+			open.Recent = syncRecent
+		}
+		req, _ := json.Marshal(open)
 		if _, err := s.Write(append(req, '\n')); err != nil {
 			return 0, nil, err
 		}

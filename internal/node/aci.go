@@ -117,7 +117,7 @@ func (n *Node) attest(ctx context.Context, p peer.ID, model string) (*aci.Verifi
 	defer cancel()
 	s, err := n.host.NewStream(network.WithAllowLimitedConn(ctx, "aci"), p, p2pproto.ID(protocol.ACIProto))
 	if err != nil {
-		return nil, err
+		return nil, n.dialFailed(p, err)
 	}
 	defer s.Close()
 	stop := context.AfterFunc(ctx, func() { s.Reset() })

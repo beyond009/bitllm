@@ -713,6 +713,21 @@ func (rs *Receipts) Stream(since int64, cursorID string, limit int, budget int64
 	return cursor, more, err
 }
 
+// Continues reports whether a cursor is a position in this store, so that Stream
+// would go on from there and not start over.
+func (rs *Receipts) Continues(since int64, cursorID string) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return cursorID == rs.id && since >= 0 && since <= rs.size
+}
+
+// End is the position after the last receipt, with the store id it belongs to.
+func (rs *Receipts) End() (cursor int64, id string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.size, rs.id
+}
+
 // StreamRecent sends what the unversioned sync sends: each server's earliest
 // receipt, which keeps "has ever served" whole, then the last recent lines.
 func (rs *Receipts) StreamRecent(recent int, budget int64, emit func(line []byte) error) error {

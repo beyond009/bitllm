@@ -132,7 +132,7 @@ func TestClaudeCodeSnippetIsSafeInAShell(t *testing.T) {
 	all := snippets(t, oddNames)
 	for _, name := range oddNames {
 		dir := t.TempDir()
-		// claude is the snippet's last line: a function here, printing what it got.
+		// the snippet runs claude: a function here, printing what it got.
 		script := "claude() { printf '%s' \"$ANTHROPIC_MODEL\"; }\n" + all[name]["Claude Code"]
 		cmd := exec.Command(sh, "-c", script)
 		cmd.Dir = dir
@@ -147,6 +147,22 @@ func TestClaudeCodeSnippetIsSafeInAShell(t *testing.T) {
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 			t.Errorf("%q: pasting the snippet created %v", name, entries)
 		}
+	}
+}
+
+// Claude Code takes an unknown model for one with a million tokens of context,
+// so the snippet states the real number when the node knows it.
+func TestClaudeCodeSnippetStatesTheContext(t *testing.T) {
+	var got struct{ Known, Unknown, Bad string }
+	runUI(t, uiScenario{
+		Models: []map[string]any{{"id": "known", "nodes": 1, "context_length": 131072}, {"id": "bad", "nodes": 1, "context_length": "1; touch marker"}},
+		JS:     `const f = ui.agents["Claude Code"]; return { Known: f("known"), Unknown: f("unknown"), Bad: f("bad") };`,
+	}, &got)
+	if !strings.Contains(got.Known, "export CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072\nclaude\n") {
+		t.Errorf("known: %s", got.Known)
+	}
+	if strings.Contains(got.Unknown+got.Bad, "CONTEXT_TOKENS") {
+		t.Errorf("a number nobody stated: %s\n%s", got.Unknown, got.Bad)
 	}
 }
 
@@ -383,7 +399,7 @@ func TestGatewayKeyInThePage(t *testing.T) {
 	if got.All == 0 || got.Sent != got.All {
 		t.Errorf("%d of %d requests carried the key", got.Sent, got.All)
 	}
-	if !strings.Contains(got.Claude, `ANTHROPIC_API_KEY='k'\''ey$1'`) {
+	if !strings.Contains(got.Claude, `ANTHROPIC_AUTH_TOKEN='k'\''ey$1'`) {
 		t.Errorf("Claude Code snippet: %s", got.Claude)
 	}
 	if !strings.Contains(got.Curl, `-H 'Authorization: Bearer k'\''ey$1'`) {

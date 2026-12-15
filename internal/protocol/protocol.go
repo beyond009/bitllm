@@ -66,7 +66,12 @@ type Announce struct {
 	Relay bool `json:"relay,omitempty"` // publicly reachable and running the relay service; a relay may announce no models (from v0.5.0)
 	// Added in v0.7:
 	Sealed []string `json:"sealed,omitempty"` // models this node serves only sealed to a TEE (--e2ee-only). It is a claim: a client checks the TEE's attestation itself before it seals anything
+	// Added in v0.8.16:
+	Context map[string]int `json:"ctx,omitempty"` // model -> context length in tokens, as the model server states it
 }
+
+// MaxContext is the longest context an announce may state, in tokens.
+const MaxContext = 1 << 30
 
 // SealedPrefix names, on a node's own gateway, a model that peers serve only
 // sealed to a TEE: a client asks for tee/<model>, and its gateway then sends
@@ -134,6 +139,11 @@ func ValidAnnounce(a *Announce) bool {
 	}
 	for m, h := range a.Weights {
 		if !served[m] || !models.ValidHash(h) {
+			return false
+		}
+	}
+	for m, c := range a.Context {
+		if !served[m] || c < 1 || c > MaxContext {
 			return false
 		}
 	}
