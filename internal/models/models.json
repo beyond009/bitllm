@@ -5,6 +5,9 @@
   "deepseek-v4.1-flash-1017-heretic": {
     "extra": {"chat_template_kwargs": {"thinking": false}}
   },
+  "deepseek-v4.1-flash-1214-uncensored": {
+    "extra": {"chat_template_kwargs": {"thinking": false}}
+  },
   "qwen3.8-flash-next-fp4-alesha": {
     "extra": {"chat_template_kwargs": {"enable_thinking": false}}
   },
