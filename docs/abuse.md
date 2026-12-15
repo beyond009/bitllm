@@ -88,6 +88,18 @@ nodes less, or serve them a different model than members.
 when it changes, so you can add or remove a line while it runs. An IP line only matches a node
 that connects directly; one that comes in through a relay is matched by its id only.
 
+A line can suspend instead of ban, and tell the node why:
+
+```
+12D3KooW... until=2026-12-16T18:00:00Z reason=probed a production site; next time the ban is permanent # your own note
+```
+
+`until=` (RFC 3339) ends the entry by itself. `reason=` runs to the `#` and is sent to the refused
+node with the refusal, together with the end of the suspension; the comment is never sent. When a
+file has several lines for one id, the last one counts, so appending a plain line turns a suspension
+into a ban. A sensible ladder is a suspension with a reason for a first offence, and a ban if it
+happens again; keep immediate bans for what must never be served twice.
+
 `<data dir>/throttle.txt` is for users you do not want to refuse but who should not crowd out
 everyone else, such as bulk automation. A listed node gets one slot, only while slots are free, and
 a smaller daily quota; `slots=2 daily=5000000` after the id changes those for that line. Refusing them outright often just makes them come back under a new id;
