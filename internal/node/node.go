@@ -1331,7 +1331,11 @@ func (n *Node) addRelayPaths(p peer.ID) {
 // join; public candidates are shuffled so reservations spread over them
 // instead of all landing on the seed.
 func (n *Node) relaySource(_ context.Context, num int) <-chan peer.AddrInfo {
-	if num <= 0 {
+	// Only a node that serves needs to be reached: every stream a client
+	// opens (infer, receipts, sync, hello, aci) goes out from it. A client
+	// that reserved anyway would hold one of a seed's few slots for nothing,
+	// and on an open network clients far outnumber servers.
+	if num <= 0 || n.cfg.Upstream == "" {
 		ch := make(chan peer.AddrInfo)
 		close(ch)
 		return ch

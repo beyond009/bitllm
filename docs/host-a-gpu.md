@@ -11,7 +11,8 @@ By default it reserves a relay slot on a seed and on one public relay that
 another peer announced. A host that must stay reachable can add
 `--relay-seeds-only`, so its reservations sit only on the seeds (and ask the
 seed operator to list its peer id with `--relay-priority`). A peer in
-`deny.txt` is never used as a relay.
+`deny.txt` is never used as a relay. A node without `--upstream` only uses the
+network and takes no relay slot: every connection it needs, it opens itself.
 
 It can also be a **public relay**, which adds DHT and relay capacity without a
 DNS record. That is optional, and requires inbound TCP and UDP 4001. A **seed**

@@ -92,7 +92,7 @@ func TestRelayBehindProxyReservations(t *testing.T) {
 	const n = 11
 	var natted []*Node
 	for range n {
-		nd, err := New(ctx, Config{Bootstrap: bs, Private: true, DataDir: t.TempDir(), AnnounceEvery: time.Second})
+		nd, err := New(ctx, Config{Bootstrap: bs, Private: true, DataDir: t.TempDir(), AnnounceEvery: time.Second, Upstream: "http://127.0.0.1:1/v1", Models: map[string]string{"m": "m"}})
 		if err != nil {
 			t.Fatal(err)
 		}
