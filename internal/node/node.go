@@ -170,6 +170,7 @@ type Node struct {
 	recentAt     time.Time
 	syncGate     syncGate
 	syncCursors  *syncCursors
+	allReceipts  bool       // sync the whole receipt history: set on a node that serves or is public
 	annRate      originRate // announce gossip, per origin
 	claimRate    originRate // claim gossip, per origin
 	receiptSeed  []byte
@@ -183,6 +184,7 @@ type Node struct {
 	gate         requestGate
 	modelMu      sync.RWMutex
 	models       map[string]string // public name -> upstream name; replaced whole, never mutated
+	upstreamCtx  map[string]int    // upstream name -> context length the server states; under modelMu, replaced whole
 	inflight     atomic.Int32
 	gatewayLive  atomic.Int32                      // completions the local gateway is answering, own model or proxied
 	upOK         atomic.Bool                       // upstream answered its last health check
@@ -357,6 +359,9 @@ func New(ctx context.Context, cfg Config) (*Node, error) {
 		seedValues:  seedValues,
 		models:      cfg.Models,
 		started:     time.Now(),
+		// Quotas and invites are decided by those who serve, and others sync
+		// from a public node. A node that only uses the network needs neither.
+		allReceipts: cfg.Upstream != "" || public,
 	}
 	// A caller that supplied a map (--model, or a test) pinned it. Only a
 	// node that discovered its models keeps re-reading them from upstream.
@@ -815,6 +820,7 @@ func (n *Node) announceLoop(ctx context.Context) {
 			a.Audit = scorable
 			a.Weights = n.cfg.Weights
 			a.Loc = n.cfg.Location
+			a.Context = n.contexts()
 			omitted = capAnnounce(&a)
 			if n.cfg.E2EEOnly {
 				a.Sealed = a.Models // one upstream, and it takes sealed requests only
@@ -884,10 +890,12 @@ func capAnnounce(a *protocol.Announce) (omitted int) {
 		}
 		a.Weights = weights
 	}
+	maps.DeleteFunc(a.Context, func(m string, c int) bool { return !kept[m] || c < 1 || c > protocol.MaxContext })
 	return omitted
 }
 
-// checkUpstream reports whether the upstream answers GET /models.
+// checkUpstream reports whether the upstream answers GET /models, and keeps the
+// context lengths it states.
 func (n *Node) checkUpstream(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -897,9 +905,58 @@ func (n *Node) checkUpstream(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
-	return resp.StatusCode/100 == 2
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxModelList))
+	if resp.StatusCode/100 != 2 {
+		return false
+	}
+	if err == nil {
+		n.setContexts(b)
+	}
+	return true
+}
+
+// setContexts reads the context length of each model from the upstream's model
+// list. vLLM and SGLang state it as max_model_len, others as context_length. A
+// server that states none is as good as any other, so nothing here is an error.
+func (n *Node) setContexts(list []byte) {
+	var body struct {
+		Data []struct {
+			ID            string
+			MaxModelLen   float64 `json:"max_model_len"`
+			ContextLength float64 `json:"context_length"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(list, &body) != nil {
+		return
+	}
+	ctx := map[string]int{}
+	for _, m := range body.Data {
+		c := m.MaxModelLen
+		if c < 1 {
+			c = m.ContextLength
+		}
+		if c >= 1 && c <= protocol.MaxContext {
+			ctx[m.ID] = int(c)
+		}
+	}
+	n.modelMu.Lock()
+	n.upstreamCtx = ctx
+	n.modelMu.Unlock()
+}
+
+// contexts is the context length of each model we serve, by public name, for
+// the ones our server states.
+func (n *Node) contexts() map[string]int {
+	n.modelMu.RLock()
+	defer n.modelMu.RUnlock()
+	out := map[string]int{}
+	for public, up := range n.models {
+		if c := n.upstreamCtx[up]; c > 0 {
+			out[public] = c
+		}
+	}
+	return out
 }
 
 // modelMap returns the current public -> upstream map. The map is replaced

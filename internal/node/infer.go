@@ -1133,7 +1133,25 @@ func requestLine(req inferReq) []byte {
 func (n *Node) openInfer(ctx context.Context, p peer.ID, proto p2pproto.ID) (network.Stream, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	return n.host.NewStream(network.WithAllowLimitedConn(ctx, "infer"), p, proto)
+	s, err := n.host.NewStream(network.WithAllowLimitedConn(ctx, "infer"), p, proto)
+	return s, n.dialFailed(p, err)
+}
+
+// errDial marks a request that failed because no connection to the server could
+// be made.
+var errDial = errors.New("no connection")
+
+// dialFailed marks err, from opening a stream to p, with errDial when there is
+// no connection to p at all.
+func (n *Node) dialFailed(p peer.ID, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch n.host.Network().Connectedness(p) {
+	case network.Connected, network.Limited:
+		return err
+	}
+	return fmt.Errorf("%w: %w", errDial, err)
 }
 
 // firstByte writes the response head on the first body byte. Until then

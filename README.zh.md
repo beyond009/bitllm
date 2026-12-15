@@ -137,7 +137,7 @@ bitllm --upstream http://localhost:8000/v1 --concurrency 2
 | 网络名字 | 权重 |
 |---|---|
 | `deepseek-v4.1-flash-1017` | DeepSeek V4.1 Flash，1017 版，官方权重 |
-| `deepseek-v4.1-flash-1017-heretic` | 同上，heretic（去审查）微调 |
+| `deepseek-v4.1-flash-1214-uncensored` | DeepSeek V4.1 Flash 1214 版，去审查 |
 | `Hygaard/Inkling-2-Small-oQe-3.07bpw-MLX` | Inkling 2 Small（Thinking Machines Lab），Hygaard 做的 oQe 3.07-bit MLX 量化，Apple 芯片上跑；推理模型，支持图片，128K 上下文 |
 
 同一个名字必须对应同一套权重。用 Hub id 是最简单的做法。
@@ -158,22 +158,23 @@ bitllm --upstream http://localhost:8000/v1 --concurrency 2
 
 ```bash
 bitllm                                 # 只用，不分享
+bitllm models --test                   # 另开一个终端：哪些模型现在能用
 curl localhost:7778/v1/models
 curl localhost:7778/v1/chat/completions \
-  -d '{"model":"deepseek-v4.1-flash-1017-heretic","stream":true,"messages":[{"role":"user","content":"你好"}]}'
+  -d '{"model":"deepseek-v4.1-flash-1214-uncensored","stream":true,"messages":[{"role":"user","content":"你好"}]}'
 curl localhost:7778/v1/chat/completions \
   -d '{"model":"tee/phala/deepseek-v4.1-flash-1017-uncensored","stream":true,"messages":[{"role":"user","content":"你好"}]}'
 curl localhost:7778/status             # 节点 ID、连接、账本
 curl localhost:7778/queue              # 名额、正在跑的活和等待队列
 ```
 
-用网络不需要账号。`/v1/models` 列出此刻在线的模型，以及每个模型有几个节点在服务。[网络地图](docs/network-map.md)上的名额总数按模型计算：一个节点分享几个模型就被算几次，所以把各模型加起来会高估容量。
+用网络不需要账号。`/v1/models` 列出此刻在线的模型、每个模型有几个节点在服务，以及服务方报告的上下文长度（`context_length`）。最近一小时回答过本节点的模型排在前面，刚失败的排在最后。在线不等于连得上：`bitllm models --test` 会给每个模型发一个很短的请求，告诉你哪些真的能用（脚本用 `--json`，也可以只写要测的模型名）。[网络地图](docs/network-map.md)上的名额总数按模型计算：一个节点分享几个模型就被算几次，所以把各模型加起来会高估容量。
 
 打开 `http://127.0.0.1:7778` 有控制台：给你的 agent 的现成配置、连接测试。网关同时说 OpenAI（`/v1/chat/completions`、`/v1/completions`）和 Anthropic（`/v1/messages`），Claude Code 直接能用：
 
 ```bash
-M=deepseek-v4.1-flash-1017-heretic   # /v1/models 里的任何名字都行，包括 tee/ 开头的
-ANTHROPIC_BASE_URL=http://127.0.0.1:7778 ANTHROPIC_API_KEY=bitllm ANTHROPIC_MODEL=$M \
+M=deepseek-v4.1-flash-1214-uncensored   # /v1/models 里的任何名字都行，包括 tee/ 开头的
+ANTHROPIC_BASE_URL=http://127.0.0.1:7778 ANTHROPIC_AUTH_TOKEN=bitllm ANTHROPIC_API_KEY= ANTHROPIC_MODEL=$M \
 ANTHROPIC_DEFAULT_OPUS_MODEL=$M ANTHROPIC_DEFAULT_SONNET_MODEL=$M ANTHROPIC_DEFAULT_HAIKU_MODEL=$M \
 CLAUDE_CODE_SUBAGENT_MODEL=$M claude
 ```

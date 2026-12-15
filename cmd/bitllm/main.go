@@ -288,6 +288,10 @@ func main() {
 		shareCmd(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "models" {
+		modelsCmd(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		updateCmd(os.Args[2:])
 		return

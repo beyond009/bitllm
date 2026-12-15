@@ -541,7 +541,7 @@ footer .right { margin-left: auto; }
         <div class="table-wrap">
           <table><thead><tr><th>Account</th><th class="n">Jobs</th><th class="n">Credits</th></tr></thead><tbody id="credits"></tbody></table>
         </div>
-        <p class="note">Counted from self-reported receipts this node has heard, so another node's table can differ.</p>
+        <p class="note">Counted from self-reported receipts this node has heard, so another node's table can differ.<span id="credits-partial" hidden> This node shares no model, so it keeps only recent receipts and these sums are lower than the real ones.</span></p>
       </details>
     </main>
   </div>
@@ -586,6 +586,7 @@ const validName = id => typeof id === "string" && /^[A-Za-z0-9._:/@+=-]+$/.test(
 // model is what the snippets use. A name counts as a default only if it is ours
 // or canonical, and that goes for the one saved last time too. A click is a
 // choice, and stands for as long as the model is listed.
+let contexts = {}; // model -> context length, where its servers state one
 let me = "", model = "", clicked = false, saved = "", modelsKey = "";
 try { saved = localStorage.getItem("bitllm-model") || ""; } catch {}
 
@@ -614,6 +615,7 @@ async function refresh() {
 
     const rows = models.data.filter(m => validName(m.id));
     const ids = rows.map(m => m.id);
+    contexts = Object.fromEntries(rows.filter(m => Number.isSafeInteger(m.context_length) && m.context_length > 0).map(m => [m.id, m.context_length]));
     const trusted = id => rows.some(m => m.id === id && (m.canonical === true || st.serving.includes(id)));
     const before = model;
     if (!(clicked && ids.includes(model)) && !trusted(model)) {
@@ -666,6 +668,7 @@ async function refresh() {
       $("invite-box").hidden = !(mem.member && window.ethereum && (mem.invites_limit < 0 || mem.invites_used < mem.invites_limit));
     }
 
+    $("credits-partial").hidden = !st.credits_partial;
     $("credits").innerHTML = credits.length ? credits.map(c => {
       const label = c.owner ? (c.name || c.owner.slice(0, 6) + "..." + c.owner.slice(-4)) : short(c.nodes[0].node);
       const title = (c.owner || c.nodes[0].node) + ` / ${c.nodes.length} node${c.nodes.length === 1 ? "" : "s"}`;
@@ -678,14 +681,19 @@ async function refresh() {
 }
 
 const agents = {
-  "Claude Code": m => `export ANTHROPIC_BASE_URL=${shq(base)}
-export ANTHROPIC_API_KEY=${shq(gwKey || "bitllm")}
+  // The parentheses keep the settings out of the terminal: claude started
+  // any other way is the user's own.
+  "Claude Code": m => `(
+export ANTHROPIC_BASE_URL=${shq(base)}
+export ANTHROPIC_AUTH_TOKEN=${shq(gwKey || "bitllm")} ANTHROPIC_API_KEY=
 export ANTHROPIC_MODEL=${shq(m)}
 export ANTHROPIC_DEFAULT_OPUS_MODEL=${shq(m)}
 export ANTHROPIC_DEFAULT_SONNET_MODEL=${shq(m)}
 export ANTHROPIC_DEFAULT_HAIKU_MODEL=${shq(m)}
-export CLAUDE_CODE_SUBAGENT_MODEL=${shq(m)}
-claude`,
+export CLAUDE_CODE_SUBAGENT_MODEL=${shq(m)}${Object.hasOwn(contexts, m) ? `
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${contexts[m]}` : ""}
+claude
+)`,
   "OpenAI-compatible": m => `# Cline, Continue, OpenCode, Aider, any OpenAI client
 Base URL:  ${base}/v1
 API key:   ${gwKey || "bitllm  (any value)"}
