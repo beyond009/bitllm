@@ -267,7 +267,7 @@ CLAUDE_CODE_SUBAGENT_MODEL=$M claude
 
 OpenAI clients (Cline, Continue, OpenCode, Aider...): base URL `http://127.0.0.1:7778/v1`, any API key.
 Anthropic requests need the serving peer's upstream to support `/v1/messages` (vLLM does).
-The response header `X-Bitllm-Peer` says which peer answered.
+The response header `X-Bitllm-Peer` says which peer answered. To test one server, send `X-Bitllm-Ask-Peer: <peer id>`: only that server is asked, and a server that does not serve the model is a 503 rather than another server's answer. `GET /v1/models?peers=1` lists the peer ids that serve each model.
 
 A model whose name starts with `tee/` runs inside a TEE (`"privacy": "tee-e2ee"` in `/v1/models`).
 Its servers say so in what they announce, and nobody has to take their word for it: before
