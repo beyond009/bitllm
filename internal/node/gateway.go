@@ -576,7 +576,7 @@ func (n *Node) complete(path string) http.HandlerFunc {
 				// heard of, and that one may be out of reach. Others can
 				// announce while we wait on it: ask those before giving up.
 				if tried > 0 && !busy && time.Now().Before(deadline) && r.Context().Err() == nil {
-					if c := heardSince(n.candidates(offer), known); len(c) > 0 {
+					if c := heardSince(only(n.candidates(offer)), known); len(c) > 0 {
 						cands = c
 						continue
 					}

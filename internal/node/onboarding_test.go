@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -232,13 +233,38 @@ func TestUnreachableServerError(t *testing.T) {
 // that dial is asked before the request gives up (#74).
 func TestServerHeardWhileDialing(t *testing.T) {
 	setVar(t, &dialTimeout, 500*time.Millisecond)
-	// A server that takes the connection and never answers, so the dial to it
-	// runs until dialTimeout.
+	client, _ := clientWithSilentServer(t)
+	time.AfterFunc(100*time.Millisecond, func() { addScriptedPeer(t, client, "m", 1, honestAnswer) })
+	if got, _, body, err := ask(t, gatewayOf(t, client), chatPath, chatBody); err != nil || got != 200 {
+		t.Fatalf("got %d %q, %v", got, body, err)
+	}
+}
+
+// TestAskPeerHeardWhileDialing: a request that names its server gets no answer
+// from another one, also when that other one announces during the dial.
+func TestAskPeerHeardWhileDialing(t *testing.T) {
+	setVar(t, &dialTimeout, 500*time.Millisecond)
+	client, silent := clientWithSilentServer(t)
+	time.AfterFunc(100*time.Millisecond, func() { addScriptedPeer(t, client, "m", 1, honestAnswer) })
+	w := httptest.NewRecorder()
+	r := gwReq("POST", chatPath, strings.NewReader(chatBody))
+	r.Header.Set(askPeerHeader, silent.String())
+	client.Gateway().ServeHTTP(w, r)
+	if w.Code != 502 {
+		t.Fatalf("got %d from %q: %s", w.Code, w.Header().Get("X-Bitllm-Peer"), w.Body)
+	}
+}
+
+// clientWithSilentServer returns a client that knows one server of model "m".
+// That server takes the connection and never answers, so a dial to it runs
+// until dialTimeout.
+func clientWithSilentServer(t *testing.T) (*Node, peer.ID) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	t.Cleanup(func() { l.Close() })
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -253,14 +279,10 @@ func TestServerHeardWhileDialing(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := clientNode(t)
-	gw := gatewayOf(t, client)
 	silent := randomPeer(t)
 	client.host.Peerstore().AddAddr(silent, addr, peerstore.PermanentAddrTTL)
 	client.remember(silent, protocol.Announce{Models: []string{"m"}, Free: 1, Max: 1})
-	time.AfterFunc(100*time.Millisecond, func() { addScriptedPeer(t, client, "m", 1, honestAnswer) })
-	if got, _, body, err := ask(t, gw, chatPath, chatBody); err != nil || got != 200 {
-		t.Fatalf("got %d %q, %v", got, body, err)
-	}
+	return client, silent
 }
 
 func TestDialFailedKeepsTheCause(t *testing.T) {
