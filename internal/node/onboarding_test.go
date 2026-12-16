@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/bitllm-org/bitllm/internal/protocol"
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/peerstore"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 // recentClient is a node that only uses the network. testNode makes a public
@@ -221,6 +224,42 @@ func TestUnreachableServerError(t *testing.T) {
 	n.peerMem.answered(near, "near", time.Now())
 	if msg := ask(); !strings.HasSuffix(msg, "These answered recently: near") {
 		t.Fatalf("error: %s", msg)
+	}
+}
+
+// TestServerHeardWhileDialing: right after a start a node may know only a
+// server it cannot reach. A server that announces while the request waits on
+// that dial is asked before the request gives up (#74).
+func TestServerHeardWhileDialing(t *testing.T) {
+	setVar(t, &dialTimeout, 500*time.Millisecond)
+	// A server that takes the connection and never answers, so the dial to it
+	// runs until dialTimeout.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	addr, err := ma.NewMultiaddr(fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", l.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := clientNode(t)
+	gw := gatewayOf(t, client)
+	silent := randomPeer(t)
+	client.host.Peerstore().AddAddr(silent, addr, peerstore.PermanentAddrTTL)
+	client.remember(silent, protocol.Announce{Models: []string{"m"}, Free: 1, Max: 1})
+	time.AfterFunc(100*time.Millisecond, func() { addScriptedPeer(t, client, "m", 1, honestAnswer) })
+	if got, _, body, err := ask(t, gw, chatPath, chatBody); err != nil || got != 200 {
+		t.Fatalf("got %d %q, %v", got, body, err)
 	}
 }
 
