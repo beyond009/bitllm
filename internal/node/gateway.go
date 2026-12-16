@@ -203,6 +203,9 @@ func anthropicErrType(status int) string {
 	return "api_error"
 }
 
+// askPeerHeader on a gateway request names the only server to ask.
+const askPeerHeader = "X-Bitllm-Ask-Peer"
+
 func (n *Node) listModels(w http.ResponseWriter, r *http.Request) {
 	nodes := map[string]int{}
 	// The shortest context any server of a model states: a request that fits
@@ -226,9 +229,14 @@ func (n *Node) listModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now()
+	withPeers := r.URL.Query().Get("peers") == "1"
+	peersOf := map[string][]string{}
 	for p, a := range n.alive() {
 		for _, m := range a.Models {
 			nodes[m]++
+			if withPeers {
+				peersOf[m] = append(peersOf[m], p.String())
+			}
 			shortest(m, a.Context[strings.TrimPrefix(m, protocol.SealedPrefix)])
 			state := unknown
 			if cooling, recent := n.peerMem.rank(p, m, now); cooling {
@@ -259,6 +267,11 @@ func (n *Node) listModels(w http.ResponseWriter, r *http.Request) {
 	for _, m := range names {
 		_, canonical := models.Manifest[strings.TrimPrefix(m, protocol.SealedPrefix)]
 		entry := map[string]any{"id": m, "object": "model", "owned_by": "bitllm", "nodes": nodes[m], "canonical": canonical, "privacy": privacyOf(m)}
+		if withPeers {
+			ps := peersOf[m]
+			sort.Strings(ps)
+			entry["peers"] = ps
+		}
 		if c := ctxLen[m]; c > 0 {
 			entry["context_length"] = c
 			entry["max_model_len"] = c // the name vLLM uses, which some clients read
@@ -326,15 +339,40 @@ func (n *Node) complete(path string) http.HandlerFunc {
 		// servers are a separate set from the plain servers of the same name:
 		// the request goes to none of those, and never in the clear.
 		offer, wireModel, tee := sealedModel(req.Model)
-		cands := n.candidates(offer)
+		// X-Bitllm-Ask-Peer names the one server to ask, for a client that
+		// tests servers one by one. Only that server is tried; no other
+		// answers in its place.
+		var pinned peer.ID
+		if v := strings.TrimSpace(r.Header.Get(askPeerHeader)); v != "" {
+			p, err := peer.Decode(v)
+			if err != nil {
+				gatewayErr(w, path, 400, askPeerHeader+": not a peer id")
+				return
+			}
+			pinned = p
+		}
+		only := func(c []peer.ID) []peer.ID {
+			if pinned == "" {
+				return c
+			}
+			if slices.Contains(c, pinned) {
+				return []peer.ID{pinned}
+			}
+			return nil
+		}
+		cands := only(n.candidates(offer))
 		if len(cands) == 0 && time.Since(n.started) < startupWindow {
-			cands = n.awaitCandidates(r.Context(), offer)
+			cands = only(n.awaitCandidates(r.Context(), offer))
 		}
 		if len(cands) == 0 {
 			// Gossip may not have reached us yet. Ask the DHT for providers
 			// of this model, which is what a node that just started sees.
 			n.findModelPeers(r.Context(), wireModel)
-			cands = n.candidates(offer)
+			cands = only(n.candidates(offer))
+		}
+		if len(cands) == 0 && pinned != "" {
+			gatewayErr(w, path, 503, "peer "+pinned.String()+" does not serve "+req.Model+" now; see GET /v1/models?peers=1")
+			return
 		}
 		if len(cands) == 0 {
 			msg := "no peer serves model " + req.Model + "; see GET /v1/models" + n.instead(req.Model)
@@ -548,7 +586,7 @@ func (n *Node) complete(path string) http.HandlerFunc {
 			// Everything we asked refused at once. Wait a little, then look
 			// at the freshest announces rather than the same stale list.
 			time.Sleep(busyBackoff)
-			if c := n.candidates(offer); len(c) > 0 {
+			if c := only(n.candidates(offer)); len(c) > 0 {
 				cands = c
 			}
 			for _, p := range cands {
