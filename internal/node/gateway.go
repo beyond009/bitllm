@@ -410,6 +410,10 @@ func (n *Node) complete(path string) http.HandlerFunc {
 		refused := map[peer.ID]bool{} // servers that serve only an allow list we are not on
 		capped := map[peer.ID]bool{}  // sealed servers asked again within the token limit they named
 		saidBusy := map[peer.ID]bool{}
+		known := map[peer.ID]bool{} // every server this request has had in its list
+		for _, p := range cands {
+			known[p] = true
+		}
 		deadline := time.Now().Add(busyWait)
 		for {
 			busy, tried := true, 0
@@ -568,6 +572,15 @@ func (n *Node) complete(path string) http.HandlerFunc {
 				last = err
 			}
 			if tried == 0 || !busy || time.Now().After(deadline) || r.Context().Err() != nil {
+				// A node that just started may know only the first server it
+				// heard of, and that one may be out of reach. Others can
+				// announce while we wait on it: ask those before giving up.
+				if tried > 0 && !busy && time.Now().Before(deadline) && r.Context().Err() == nil {
+					if c := heardSince(only(n.candidates(offer)), known); len(c) > 0 {
+						cands = c
+						continue
+					}
+				}
 				break
 			}
 			// Everything we asked refused at once. Wait a little, then look
@@ -575,6 +588,9 @@ func (n *Node) complete(path string) http.HandlerFunc {
 			time.Sleep(busyBackoff)
 			if c := only(n.candidates(offer)); len(c) > 0 {
 				cands = c
+			}
+			for _, p := range cands {
+				known[p] = true
 			}
 			cands = askedLast(cands, saidBusy)
 		}
@@ -619,6 +635,19 @@ func (n *Node) instead(model string) string {
 	}
 	sort.Strings(names)
 	return ". These answered recently: " + strings.Join(names[:min(len(names), 3)], ", ")
+}
+
+// heardSince returns the servers in cands that are not in known, in order, and
+// adds them to known.
+func heardSince(cands []peer.ID, known map[peer.ID]bool) []peer.ID {
+	var out []peer.ID
+	for _, p := range cands {
+		if !known[p] {
+			known[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // askedLast moves the peers that refused this request behind the ones not asked
